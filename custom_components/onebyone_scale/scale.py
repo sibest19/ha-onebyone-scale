@@ -23,6 +23,7 @@ from .const import (
     DEDUP_WEIGHT_DELTA,
     EVENT_MEASUREMENT,
     FINAL_DISCONNECT_SECONDS,
+    FINAL_STATUSES,
     HISTORY_CLEAR,
     HISTORY_MAX_AGE_SECONDS,
     HISTORY_REQUEST,
@@ -73,14 +74,14 @@ def parse_cf_frame(data: bytes) -> dict:
     weight_kg = (data[3] | (data[4] << 8)) / 100.0
     # Impedance: ((b2 << 8) + b1) * 0.1 ohm.
     impedance = ((data[2] << 8) + data[1]) * 0.1
-    # b9 == 1 signals impedance not yet available (still stabilizing).
-    impedance_ready = data[9] != 1 and impedance != 0.0
+    # Impedance 0 on a settled frame: not measured (e.g. socks), weight still valid.
+    stabilized = data[9] in FINAL_STATUSES
 
     result: dict = {
         "weight_kg": round(weight_kg, 2),
-        "stabilized": impedance_ready,
+        "stabilized": stabilized,
     }
-    if impedance_ready:
+    if stabilized and impedance:
         result["impedance_ohm"] = round(impedance, 1)
 
     # History frames (>= 18 bytes) embed a timestamp: year BE at [11:13], then
@@ -130,6 +131,10 @@ class OneByoneScale:
         # De-duplication of the last event we fired (across connections).
         self._last_fired_at: datetime | None = None
         self._last_fired_weight: float | None = None
+
+        # Settled live weigh-in without impedance, held back until we know that no
+        # impedance follows: (weight, time).
+        self._pending_weight_only: tuple[float, datetime] | None = None
 
         # Latest decoded measurement (retained between connections).
         self.weight: float | None = None
@@ -242,6 +247,7 @@ class OneByoneScale:
     @callback
     def _on_disconnected(self, _client: BleakClientWithServiceCache) -> None:
         _LOGGER.debug("%s: disconnected", self.address)
+        self._flush_weight_only()
         self._client = None
         if self._disconnect_handle is not None:
             self._disconnect_handle.cancel()
@@ -291,25 +297,35 @@ class OneByoneScale:
         # No timestamp -> a real-time frame from someone on the scale. These can
         # arrive even while we are still in the history-read phase, so report
         # them regardless of history mode.
-        self.weight = parsed["weight_kg"]
+        weight = parsed["weight_kg"]
+        pending = self._pending_weight_only
+        if pending is not None and abs(weight - pending[0]) >= DEDUP_WEIGHT_DELTA:
+            self._flush_weight_only()  # that person stepped off
+        self.weight = weight
+
         if "impedance_ohm" in parsed:
-            self.impedance = parsed["impedance_ohm"]
-
-        if parsed["stabilized"]:
+            self._pending_weight_only = None
             self._report_final(
-                parsed["weight_kg"],
-                parsed.get("impedance_ohm"),
-                dt_util.utcnow(),
-                "live",
+                weight, parsed["impedance_ohm"], dt_util.utcnow(), "live"
             )
-        else:
-            self._notify_listeners()
+            self._schedule_disconnect(FINAL_DISCONNECT_SECONDS)
+            return
 
-        self._schedule_disconnect(
-            FINAL_DISCONNECT_SECONDS
-            if parsed["stabilized"]
-            else IDLE_DISCONNECT_SECONDS
-        )
+        # The scale may settle without impedance and send it seconds later. Firing
+        # now would make de-duplication drop the complete measurement.
+        if parsed["stabilized"] and weight > 0 and self._pending_weight_only is None:
+            self._pending_weight_only = (weight, dt_util.utcnow())
+        self._notify_listeners()
+        self._schedule_disconnect(IDLE_DISCONNECT_SECONDS)
+
+    @callback
+    def _flush_weight_only(self) -> None:
+        """Report the held-back weigh-in, now that no impedance will follow."""
+        if self._pending_weight_only is None:
+            return
+        weight, ts = self._pending_weight_only
+        self._pending_weight_only = None
+        self._report_final(weight, None, ts, "live")
 
     @callback
     def _report_final(
