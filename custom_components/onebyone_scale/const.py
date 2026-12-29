@@ -12,6 +12,9 @@ DEVICE_NAME = "Health Scale"
 UUID_FFF4 = "0000fff4-0000-1000-8000-00805f9b34fb"  # NOTIFY: CF weight frames + ACKs
 UUID_FFF1 = "0000fff1-0000-1000-8000-00805f9b34fb"  # WRITE : command pipe (FD/F1/F2)
 
+# Values of byte 9 in a CF frame that mean the reading is settled.
+FINAL_STATUSES = (0x00, 0x36)
+
 # Weight unit sent to the scale: 0x00=kg, 0x01=lb, 0x02=st.
 WEIGHT_UNIT_KG = 0x00
 

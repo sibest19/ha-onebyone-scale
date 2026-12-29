@@ -1,0 +1,13 @@
+homeassistant
+pytest
+# Imported by Home Assistant's bluetooth component, not installed with the core.
+aiohasupervisor
+aiousbwatcher
+bleak-retry-connector
+bluetooth-adapters
+bluetooth-auto-recovery
+bluetooth-data-tools
+dbus-fast
+habluetooth
+home-assistant-intents
+serialx
