@@ -1,10 +1,8 @@
 """Tests on frames captured from a 1byone "Health Scale" by the openScale project.
 
 Run:
-    uv run --no-project --python 3.14 --with homeassistant,pytest,habluetooth \\
-        --with bleak-retry-connector,aiousbwatcher,serialx,bluetooth-adapters \\
-        --with bluetooth-auto-recovery,bluetooth-data-tools,dbus-fast \\
-        --with home-assistant-intents,aiohasupervisor python -m pytest tests
+    uv run --no-project --python 3.14 --with-requirements tests/requirements.txt \\
+        python -m pytest tests
 """
 
 from unittest.mock import MagicMock
